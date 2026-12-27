@@ -1,0 +1,30 @@
+<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>L Transfert à distance</title>
+<style>body{margin:0;min-height:100vh;font-family:-apple-system,Segoe UI,sans-serif;color:#fff;background:radial-gradient(at 10% 10%,#0a84ff88,transparent 60%),radial-gradient(at 90% 60%,#bf5af277,transparent 60%),#0b0f14}main{max-width:420px;margin:auto;padding:24px}.c{background:#ffffff1c;border:1px solid #fff4;border-radius:28px;padding:22px;margin:14px 0;backdrop-filter:blur(20px);text-align:center}input,button,a{font:inherit;box-sizing:border-box;width:100%;padding:14px;margin:6px 0;border-radius:16px;border:0}button,a{display:block;background:#0a84ff;color:#fff;text-decoration:none}#code{font-size:30px;letter-spacing:3px}progress{width:100%}</style>
+<main><h1>L Transfert</h1>
+<div class="c"><b>Envoyer</b><input type="file" id="f" multiple><button id="send">Créer un code</button><div id="code"></div><button id="copy" hidden>Copier le lien</button></div>
+<div class="c"><b>Recevoir</b><input id="in" placeholder="Code" autocapitalize="characters"><button id="get">Recevoir</button></div>
+<div class="c"><progress id="bar" value="0" max="1"></progress><div id="st">Les deux pages doivent rester ouvertes.</div><div id="out"></div></div></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/peerjs/1.5.4/peerjs.min.js"></script>
+<script>
+const $=i=>document.getElementById(i),say=t=>$('st').textContent=t,T=new TextEncoder,D=new TextDecoder;
+const clean=c=>c.toUpperCase().replace(/[^A-Z2-9]/g,'');
+async function keys(c){const h=await crypto.subtle.digest('SHA-256',T.encode('id'+c));const b=await crypto.subtle.importKey('raw',T.encode(c),'PBKDF2',false,['deriveKey']);
+return{id:'lt-'+[...new Uint8Array(h)].slice(0,16).map(x=>x.toString(16).padStart(2,'0')).join(''),key:await crypto.subtle.deriveKey({name:'PBKDF2',salt:T.encode('L-Transfert'),iterations:200000,hash:'SHA-256'},b,{name:'AES-GCM',length:256},false,['encrypt','decrypt'])}}
+const aad=n=>T.encode('n'+n);
+$('send').onclick=async()=>{const files=[...$('f').files];if(!files.length)return say('Choisis un fichier');$('send').disabled=true;
+const a='ABCDEFGHJKLMNPQRSTUVWXYZ23456789',code=[...crypto.getRandomValues(new Uint8Array(10))].map(x=>a[x%32]).join(''),{id,key}=await keys(code),peer=new Peer(id);let used=false;
+peer.on('error',e=>say('Erreur : '+e.type));
+peer.on('open',()=>{$('code').textContent=code;$('copy').hidden=false;$('copy').onclick=()=>navigator.clipboard.writeText(location.origin+location.pathname+'?code='+code);say('En attente du destinataire…')});
+peer.on('connection',c=>{if(used)return c.close();used=true;c.on('open',async()=>{let n=0;const total=files.reduce((s,f)=>s+f.size,0)||1;let done=0;
+const put=async(type,data)=>{const p=new Uint8Array(data.length+1);p[0]=type;p.set(data,1);const iv=crypto.getRandomValues(new Uint8Array(12));const e=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:aad(n++)},key,p));const m=new Uint8Array(12+e.length);m.set(iv);m.set(e,12);
+while(c.dataChannel.bufferedAmount>4e6){if(!c.open)throw 0;await new Promise(r=>setTimeout(r,20))}c.send(m.buffer)};
+try{for(const f of files){await put(0,T.encode(f.name));for(let o=0;o<f.size;o+=60000){const d=new Uint8Array(await f.slice(o,o+60000).arrayBuffer());await put(1,d);done+=d.length;$('bar').value=done/total;say('Envoi chiffré…')}await put(2,new Uint8Array)}await put(3,new Uint8Array);say('Envoyé, attends la confirmation…')}catch(e){say('Transfert interrompu')}});
+c.on('data',()=>{say('Reçu par le destinataire ✓');$('bar').value=1})})};
+$('get').onclick=async()=>{const code=clean($('in').value);if(code.length!=10)return say('Le code fait 10 caractères');$('get').disabled=true;say('Connexion…');
+const{id,key}=await keys(code),peer=new Peer();peer.on('error',e=>{say(e.type=='peer-unavailable'?'Code introuvable':'Erreur : '+e.type);$('get').disabled=false});
+peer.on('open',()=>{const c=peer.connect(id,{reliable:true,serialization:'raw'});let n=0,name,parts=[],ok=false,q=Promise.resolve();
+c.on('data',m=>{q=q.then(async()=>{const u=new Uint8Array(m),p=new Uint8Array(await crypto.subtle.decrypt({name:'AES-GCM',iv:u.slice(0,12),additionalData:aad(n++)},key,u.slice(12))),d=p.slice(1);
+if(p[0]==0){name=D.decode(d);parts=[];say('Réception de '+name)}else if(p[0]==1)parts.push(d);else if(p[0]==2){const l=document.createElement('a');l.href=URL.createObjectURL(new Blob(parts));l.download=name;l.textContent='Enregistrer '+name;$('out').append(l)}else{ok=true;say('Terminé ✓');$('bar').value=1;c.send('ok')}}).catch(()=>say('Données invalides'))});
+c.on('close',()=>q.then(()=>{if(!ok)say('Connexion coupée')}))})};
+const p=new URLSearchParams(location.search).get('code');if(p){$('in').value=clean(p);say('Code détecté : touche Recevoir')}
+</script></html>
